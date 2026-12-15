@@ -1,4 +1,5 @@
 const express = require("express");
+const path = require("node:path");
 const app = express();
 const port = process.env.PORT || 3000;
 
@@ -10,6 +11,9 @@ app.get("/api/health", (req, res) => {
   res.json({ status: "ok", message: "TreeSync API is running" });
 });
 
+// 只公開 frontend 目錄，開啟首頁時會自動載入 index.html
+app.use(express.static(path.join(__dirname, "..", "frontend")));
+
 app.listen(port, (error) => {
   if (error) {
     console.error(error.code === "EADDRINUSE"
@@ -18,5 +22,6 @@ app.listen(port, (error) => {
     process.exitCode = 1;
     return;
   }
+  console.log(`TreeSync: http://localhost:${port}/`);
   console.log(`TreeSync API: http://localhost:${port}/api/health`);
 });
