@@ -11,7 +11,6 @@ app.get("/api/health", (req, res) => {
   res.json({ status: "ok", message: "TreeSync API is running" });
 });
 
-// 只公開 frontend 目錄，開啟首頁時會自動載入 index.html
 app.use(express.static(path.join(__dirname, "..", "frontend")));
 
 app.listen(port, (error) => {
