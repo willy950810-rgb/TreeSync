@@ -4,6 +4,7 @@ const port = process.env.PORT || 3000;
 
 // 讓後續的路由能從 req.body 讀取 JSON 資料
 app.use(express.json());
+app.use("/api", require("./routes/events"));
 
 // 確認伺服器可以接收請求並回傳 JSON
 app.get("/api/health", (req, res) => {
