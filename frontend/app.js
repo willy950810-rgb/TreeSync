@@ -1,3 +1,38 @@
+let authToken = "";
+let currentAuthUser = null;
+
+async function api(path, method = "GET", data = null) {
+  const headers = {};
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+
+  const options = { method, headers };
+  if (data !== undefined && data !== null && method !== "GET") {
+    headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(data);
+  }
+
+  const res = await fetch(`/api${path}`, options);
+  if (res.status === 204) return null;
+
+  const result = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401) {
+      authToken = "";
+      currentAuthUser = null;
+    }
+    const err = new Error(result?.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.data = result;
+    throw err;
+  }
+  if (result === null) {
+    throw new Error("請確認 API 路徑和伺服器版本");
+  }
+  return result;
+}
+
 const STORAGE_PREFIX = "treesync_group_";
 const ACTIVE_GROUP_KEY = "treesync_active_group";
 const USER_NAME_KEY = "treesync_user_name";
@@ -82,6 +117,42 @@ const eventForm = document.getElementById("eventForm");
 const deleteEventBtn = document.getElementById("deleteEventBtn");
 const toastEl = document.getElementById("toast");
 
+// Auth DOM 元素與狀態
+const authForm = document.getElementById("authForm");
+const authNameInput = document.getElementById("authNameInput");
+const authEmailInput = document.getElementById("authEmailInput");
+const authPasswordInput = document.getElementById("authPasswordInput");
+const registerBtn = document.getElementById("registerBtn");
+const logoutBtn = document.getElementById("logoutBtn");
+const authStatusText = document.getElementById("authStatusText");
+const authErrorText = document.getElementById("authErrorText");
+
+function setAuthError(msg = "") {
+  if (authErrorText) authErrorText.textContent = msg;
+}
+
+function renderAuthUI() {
+  if (!authStatusText || !logoutBtn) return;
+  if (currentAuthUser) {
+    authStatusText.textContent = `已登入：${currentAuthUser.name || currentAuthUser.email}`;
+    logoutBtn.style.display = "inline-flex";
+  } else {
+    authStatusText.textContent = "尚未登入";
+    logoutBtn.style.display = "none";
+  }
+}
+
+async function fetchCurrentUser() {
+  if (!authToken) {
+    currentAuthUser = null;
+    renderAuthUI();
+    return;
+  }
+  const me = await api("/auth/me");
+  currentAuthUser = me?.user || me;
+  renderAuthUI();
+}
+
 function showToast(msg) {
   toastEl.textContent = msg;
   toastEl.classList.add("show");
@@ -121,7 +192,6 @@ function renderCalendar() {
   currentMonthLabel.textContent = `${year} 年 ${month + 1} 月`;
 
   const firstDay = new Date(year, month, 1);
-  // 轉為週一為 0 .. 週日為 6
   const startWeekday = (firstDay.getDay() + 6) % 7;
   const gridStart = new Date(year, month, 1 - startWeekday);
 
@@ -281,6 +351,71 @@ function buildMinutesText() {
     minutes,
     ""
   ].join("\n");
+}
+
+// Auth 事件綁定
+if (authForm) {
+  authForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setAuthError("");
+    const email = authEmailInput?.value.trim() || "";
+    const password = authPasswordInput?.value || "";
+
+    try {
+      const result = await api("/auth/login", "POST", { email, password });
+      authToken = result?.token || "";
+      await fetchCurrentUser();
+      if (authPasswordInput) authPasswordInput.value = "";
+      showToast("登入成功");
+    } catch (err) {
+      renderAuthUI();
+      setAuthError(err?.data?.error || err?.message || "登入失敗");
+    }
+  });
+}
+
+if (registerBtn) {
+  registerBtn.addEventListener("click", async () => {
+    setAuthError("");
+    const name = authNameInput?.value.trim() || "";
+    const email = authEmailInput?.value.trim() || "";
+    const password = authPasswordInput?.value || "";
+
+    if (!email || !password) {
+      setAuthError("請先填寫 Email 與密碼");
+      return;
+    }
+
+    try {
+      await api("/auth/register", "POST", { name, email, password });
+      const loginResult = await api("/auth/login", "POST", { email, password });
+      authToken = loginResult?.token || "";
+      await fetchCurrentUser();
+      if (authPasswordInput) authPasswordInput.value = "";
+      showToast("註冊並登入成功");
+    } catch (err) {
+      renderAuthUI();
+      setAuthError(err?.data?.error || err?.message || "註冊失敗");
+    }
+  });
+}
+
+if (logoutBtn) {
+  logoutBtn.addEventListener("click", async () => {
+    setAuthError("");
+    try {
+      if (authToken) {
+        await api("/auth/logout", "POST");
+      }
+    } catch (err) {
+      setAuthError(err?.data?.error || err?.message || "登出發生錯誤");
+    } finally {
+      authToken = "";
+      currentAuthUser = null;
+      renderAuthUI();
+      showToast("已登出");
+    }
+  });
 }
 
 // 事件綁定
@@ -482,3 +617,4 @@ document.getElementById("importJsonInput").addEventListener("change", (e) => {
 });
 
 renderAll();
+renderAuthUI();

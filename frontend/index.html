@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -28,7 +29,27 @@
       <button type="button" class="btn btn-primary" id="openNewEventBtn">＋ 新增行程</button>
     </div>
   </header>
+  <!-- 身分驗證列（PR 1: Auth） -->
+  <section class="panel auth-bar" id="authSection" aria-label="帳號登入與註冊">
+    <div class="auth-status">
+      <span class="sidebar-title">帳號狀態</span>
+      <strong id="authStatusText">尚未登入</strong>
+      <span class="auth-error" id="authErrorText" role="alert" aria-live="polite"></span>
+    </div>
 
+    <form class="auth-form" id="authForm" autocomplete="on">
+      <input type="text" id="authNameInput" name="name" placeholder="名稱（註冊用）" autocomplete="name" />
+      <input type="email" id="authEmailInput" name="email" placeholder="Email" autocomplete="email" required />
+      <input type="password" id="authPasswordInput" name="password" placeholder="密碼" autocomplete="current-password" required />
+      <div class="auth-actions">
+        <button type="submit" class="btn btn-primary btn-sm" id="loginBtn">登入</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="registerBtn">註冊</button>
+        <button type="button" class="btn btn-danger btn-sm" id="logoutBtn" style="display: none;">登出</button>
+      </div>
+    </form>
+  </section>
+
+  
   <main class="layout">
     <!-- 左側：共享群組與成員 -->
     <aside class="panel">
