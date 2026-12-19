@@ -11,6 +11,7 @@ const port = process.env.PORT || 3000;
 
 // 讓後續的路由能從 req.body 讀取 JSON 資料
 app.use(express.json());
+app.use("/api/auth", require("./routes/auth"));
 app.use("/api", require("./routes/events"));
 
 app.use(express.static(path.join(__dirname, "..", "frontend")));
