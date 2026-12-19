@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: treesync
+    runtime: node
+    plan: free
+    branch: main
+    autoDeployTrigger: "off"
+    # Keep the repository root so Express can serve frontend/ alongside backend/.
+    buildCommand: cd backend && npm ci && npm test
+    startCommand: cd backend && npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "24.21.0"
+      - key: MONGODB_URI
+        sync: false
