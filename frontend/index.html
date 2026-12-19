@@ -1,0 +1,209 @@
+
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TreeSync — 共享行程表與會議紀錄</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span>🌿 TreeSync</span>
+      <span class="brand-badge">共享行程 &amp; 會議紀錄</span>
+    </div>
+
+    <div class="cal-nav">
+      <button type="button" class="btn btn-ghost" id="prevMonthBtn" title="上個月">◀</button>
+      <h2 id="currentMonthLabel">2026 年 12 月</h2>
+      <button type="button" class="btn btn-ghost" id="nextMonthBtn" title="下個月">▶</button>
+      <button type="button" class="btn btn-ghost" id="todayBtn">今天</button>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="view-switch">
+        <button type="button" id="monthViewBtn" class="active">月曆</button>
+        <button type="button" id="listViewBtn">列表</button>
+      </div>
+      <button type="button" class="btn btn-primary" id="openNewEventBtn">＋ 新增行程</button>
+    </div>
+  </header>
+  <!-- 身分驗證列（PR 1: Auth） -->
+  <section class="panel auth-bar" id="authSection" aria-label="帳號登入與註冊">
+    <div class="auth-status">
+      <span class="sidebar-title">帳號狀態</span>
+      <strong id="authStatusText">尚未登入</strong>
+      <span class="auth-error" id="authErrorText" role="alert" aria-live="polite"></span>
+    </div>
+
+    <form class="auth-form" id="authForm" autocomplete="on">
+      <input type="text" id="authNameInput" name="name" placeholder="名稱（註冊用）" autocomplete="name" />
+      <input type="email" id="authEmailInput" name="email" placeholder="Email" autocomplete="email" required />
+      <input type="password" id="authPasswordInput" name="password" placeholder="密碼" autocomplete="current-password" required />
+      <div class="auth-actions">
+        <button type="submit" class="btn btn-primary btn-sm" id="loginBtn">登入</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="registerBtn">註冊</button>
+        <button type="button" class="btn btn-danger btn-sm" id="logoutBtn" style="display: none;">登出</button>
+      </div>
+    </form>
+  </section>
+
+  
+  <main class="layout">
+    <!-- 左側：共享群組與成員 -->
+    <aside class="panel">
+      <div class="sidebar-section sidebar-section-first">
+        <div class="sidebar-title">共享群組代碼</div>
+        <div class="group-box">
+          <div class="group-sublabel">目前群組：</div>
+          <div class="group-code-row">
+            <span class="group-code" id="groupCodeDisplay">TEAM-2026</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="copyCodeBtn">複製</button>
+          </div>
+          <div class="join-row">
+            <input type="text" id="joinGroupInput" placeholder="輸入群組代碼切換..." />
+            <button type="button" class="btn btn-ghost btn-sm" id="joinGroupBtn">切換</button>
+          </div>
+          <button type="button" class="btn btn-ghost btn-full btn-sm" id="newGroupBtn">
+            建立新共享群組
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-title">我的顯示名稱</div>
+        <input type="text" id="currentUserInput" class="member-name-input" placeholder="輸入你的名字" />
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-title">群組成員與顏色</div>
+        <div class="member-list" id="memberList"></div>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-title">資料備份與還原</div>
+        <div class="backup-actions">
+          <button type="button" class="btn btn-ghost btn-full btn-sm" id="exportJsonBtn">匯出群組 JSON</button>
+          <label class="btn btn-ghost btn-full btn-sm">
+            匯入群組 JSON
+            <input type="file" id="importJsonInput" accept=".json,application/json" hidden />
+          </label>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右側：月曆與列表 -->
+    <section class="panel">
+      <div id="calendarView" class="calendar-view">
+        <div class="weekday-row">
+          <div>週一</div>
+          <div>週二</div>
+          <div>週三</div>
+          <div>週四</div>
+          <div>週五</div>
+          <div>週六</div>
+          <div>週日</div>
+        </div>
+        <div class="calendar-grid" id="calendarGrid"></div>
+      </div>
+
+      <div id="listView" class="list-view"></div>
+    </section>
+  </main>
+
+  <!-- 行程與會議紀錄 Modal -->
+  <div class="modal-backdrop" id="eventModalBackdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modalTitle">新增行程</h3>
+        <button type="button" class="btn btn-ghost" id="closeModalBtn">✕</button>
+      </div>
+
+      <form id="eventForm">
+        <div class="form-grid">
+          <div class="form-group full">
+            <label for="eventTitle">行程 / 會議標題 *</label>
+            <input type="text" id="eventTitle" required placeholder="例如：每週專案同步會議、期末專題討論" />
+          </div>
+
+          <div class="form-group">
+            <label for="eventDate">日期 *</label>
+            <input type="date" id="eventDate" required />
+          </div>
+
+          <div class="form-group">
+            <label for="eventColor">代表顏色</label>
+            <select id="eventColor">
+              <option value="#10a37f">薄荷綠（團隊／會議）</option>
+              <option value="#2563eb">靛藍（專案／開發）</option>
+              <option value="#d97706">琥珀黃（截止／提醒）</option>
+              <option value="#db2777">莓粉（活動／聚會）</option>
+              <option value="#7c3aed">紫羅蘭（個人／研究）</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="eventStartTime">開始時間</label>
+            <input type="time" id="eventStartTime" value="14:00" />
+          </div>
+
+          <div class="form-group">
+            <label for="eventEndTime">結束時間</label>
+            <input type="time" id="eventEndTime" value="15:00" />
+          </div>
+
+          <div class="form-group">
+            <label for="eventLocation">地點 / 會議連結</label>
+            <input type="text" id="eventLocation" placeholder="例如：系館 302 或 Google Meet" />
+          </div>
+
+          <div class="form-group">
+            <label for="eventAttendees">參與成員（逗號分隔）</label>
+            <input type="text" id="eventAttendees" placeholder="例如：小明, 小華, 阿哲" />
+          </div>
+
+          <div class="form-group full">
+            <label for="eventDesc">行程說明</label>
+            <textarea id="eventDesc" rows="2" placeholder="補充議程重點或準備事項..."></textarea>
+          </div>
+        </div>
+
+        <!-- 會議文字紀錄區 -->
+        <div class="meeting-box">
+          <div class="meeting-header">
+            <div>
+              <strong>📝 會議文字紀錄檔</strong>
+              <span class="meeting-hint">開會時可在此記錄決議與待辦，並一鍵下載 .txt 檔</span>
+            </div>
+            <div class="meeting-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="insertTemplateBtn">套用會議範本</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="copyMinutesBtn">複製文字</button>
+              <button type="button" class="btn btn-primary btn-sm" id="downloadTxtBtn">下載 .txt 紀錄檔</button>
+            </div>
+          </div>
+          <textarea
+            id="meetingMinutes"
+            class="meeting-textarea"
+            placeholder="在此輸入會議記錄、討論重點、決議事項與分工..."
+          ></textarea>
+        </div>
+
+        <div class="modal-footer">
+          <div>
+            <button type="button" class="btn btn-danger" id="deleteEventBtn" style="display:none;">刪除行程</button>
+          </div>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-ghost" id="cancelEventBtn">取消</button>
+            <button type="submit" class="btn btn-primary">儲存行程與紀錄</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
