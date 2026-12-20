@@ -33,7 +33,6 @@ async function api(path, method = "GET", data = null) {
   return result;
 }
 
-const STORAGE_PREFIX = "treesync_group_";
 const ACTIVE_GROUP_KEY = "treesync_active_group";
 const USER_NAME_KEY = "treesync_user_name";
 
@@ -51,55 +50,17 @@ function formatDateStr(date) {
   return `${y}-${m}-${d}`;
 }
 
-function createInitialData(groupCode) {
-  const sampleDate = formatDateStr(new Date());
-
-  return {
-    groupCode,
-    members: DEFAULT_MEMBERS,
-    events: [
-      {
-        id: "evt-sample-1",
-        title: "專案進度與分工會議",
-        date: sampleDate,
-        startTime: "14:00",
-        endTime: "15:30",
-        location: "線上會議室",
-        attendees: "小明, 小華, 阿哲",
-        color: "#10a37f",
-        description: "確認本週開發進度與下階段里程碑",
-        minutes:
-          "【會議摘要】\n1. 完成核心資料結構與介面原型。\n2. 確認會議文字紀錄匯出 (.txt) 格式。\n\n【待辦事項】\n- 小明：補齊邊界條件測試\n- 小華：整理下週展示簡報"
-      }
-    ]
-  };
-}
-
 let currentGroup = localStorage.getItem(ACTIVE_GROUP_KEY) || "TEAM-2026";
 let currentUser = localStorage.getItem(USER_NAME_KEY) || "小明";
 let viewDate = new Date();
 let currentView = "month"; // "month" | "list"
 let editingEventId = null;
 
-function loadGroupData(code) {
-  const raw = localStorage.getItem(STORAGE_PREFIX + code);
-  if (!raw) {
-    const init = createInitialData(code);
-    saveGroupData(init);
-    return init;
-  }
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return createInitialData(code);
-  }
-}
-
-function saveGroupData(data) {
-  localStorage.setItem(STORAGE_PREFIX + data.groupCode, JSON.stringify(data));
-}
-
-let groupData = loadGroupData(currentGroup);
+let groupData = {
+  groupCode: currentGroup,
+  members: DEFAULT_MEMBERS,
+  events: []
+};
 
 // DOM 元素
 const currentMonthLabel = document.getElementById("currentMonthLabel");
@@ -151,6 +112,67 @@ async function fetchCurrentUser() {
   const me = await api("/auth/me");
   currentAuthUser = me?.user || me;
   renderAuthUI();
+}
+
+function normalizeEventsResponse(payload) {
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload?.events)) return payload.events;
+  if (Array.isArray(payload?.data)) return payload.data;
+  return [];
+}
+
+function buildEventPayload() {
+  const raw = {
+    title: document.getElementById("eventTitle").value.trim(),
+    date: document.getElementById("eventDate").value,
+    startTime: document.getElementById("eventStartTime").value,
+    endTime: document.getElementById("eventEndTime").value,
+    location: document.getElementById("eventLocation").value.trim(),
+    attendees: document.getElementById("eventAttendees").value.trim(),
+    color: document.getElementById("eventColor").value,
+    description: document.getElementById("eventDesc").value.trim(),
+    minutes: document.getElementById("meetingMinutes").value
+  };
+  delete raw.id;
+  delete raw.groupId;
+  return raw;
+}
+
+async function loadGroupEvents(groupCode = currentGroup, { throwOnError = false } = {}) {
+  const code = encodeURIComponent(groupCode);
+  if (!authToken) {
+    groupData = {
+      groupCode: currentGroup,
+      members: groupData.members || DEFAULT_MEMBERS,
+      events: []
+    };
+    renderAll();
+    if (throwOnError) {
+      throw new Error("請先登入後再切換群組");
+    }
+    return;
+  }
+
+  try {
+    const res = await api(`/groups/${code}/events`);
+    groupData = {
+      groupCode,
+      members: groupData.members || DEFAULT_MEMBERS,
+      events: normalizeEventsResponse(res)
+    };
+    renderAll();
+  } catch (err) {
+    if (throwOnError) {
+      throw err;
+    }
+    groupData = {
+      groupCode,
+      members: groupData.members || DEFAULT_MEMBERS,
+      events: []
+    };
+    renderAll();
+    showToast(err?.data?.error || err?.message || "載入行程失敗");
+  }
 }
 
 function showToast(msg) {
@@ -295,7 +317,7 @@ function renderAll() {
 function openModal(eventId = null, defaultDate = null) {
   editingEventId = eventId;
   if (eventId) {
-    const ev = groupData.events.find((item) => item.id === eventId);
+    const ev = groupData.events.find((item) => String(item.id) === String(eventId));
     if (!ev) return;
     modalTitle.textContent = "編輯行程與會議紀錄";
     document.getElementById("eventTitle").value = ev.title || "";
@@ -365,6 +387,7 @@ if (authForm) {
       const result = await api("/auth/login", "POST", { email, password });
       authToken = result?.token || "";
       await fetchCurrentUser();
+      await loadGroupEvents(currentGroup);
       if (authPasswordInput) authPasswordInput.value = "";
       showToast("登入成功");
     } catch (err) {
@@ -391,6 +414,7 @@ if (registerBtn) {
       const loginResult = await api("/auth/login", "POST", { email, password });
       authToken = loginResult?.token || "";
       await fetchCurrentUser();
+      await loadGroupEvents(currentGroup);
       if (authPasswordInput) authPasswordInput.value = "";
       showToast("註冊並登入成功");
     } catch (err) {
@@ -412,7 +436,9 @@ if (logoutBtn) {
     } finally {
       authToken = "";
       currentAuthUser = null;
+      groupData.events = [];
       renderAuthUI();
+      renderAll();
       showToast("已登出");
     }
   });
@@ -458,41 +484,53 @@ modalBackdrop.addEventListener("click", (e) => {
   if (e.target === modalBackdrop) closeModal();
 });
 
-eventForm.addEventListener("submit", (e) => {
+eventForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const payload = {
-    id: editingEventId || "evt-" + Date.now(),
-    title: document.getElementById("eventTitle").value.trim(),
-    date: document.getElementById("eventDate").value,
-    startTime: document.getElementById("eventStartTime").value,
-    endTime: document.getElementById("eventEndTime").value,
-    location: document.getElementById("eventLocation").value.trim(),
-    attendees: document.getElementById("eventAttendees").value.trim(),
-    color: document.getElementById("eventColor").value,
-    description: document.getElementById("eventDesc").value.trim(),
-    minutes: document.getElementById("meetingMinutes").value
-  };
-
-  if (editingEventId) {
-    const idx = groupData.events.findIndex((item) => item.id === editingEventId);
-    if (idx !== -1) groupData.events[idx] = payload;
-  } else {
-    groupData.events.push(payload);
+  if (!authToken) {
+    showToast("請先登入後再操作行程");
+    return;
   }
 
-  saveGroupData(groupData);
-  renderAll();
-  closeModal();
-  showToast("已儲存行程與會議紀錄");
+  const payload = buildEventPayload();
+  if (!payload.title || !payload.date) {
+    showToast("請填寫行程標題與日期");
+    return;
+  }
+
+  const targetId = editingEventId;
+
+  try {
+    if (targetId) {
+      await api(`/events/${encodeURIComponent(targetId)}`, "PATCH", payload);
+      showToast("已更新行程與會議紀錄");
+    } else {
+      await api(`/groups/${encodeURIComponent(currentGroup)}/events`, "POST", payload);
+      showToast("已新增行程");
+    }
+    await loadGroupEvents(currentGroup);
+    closeModal();
+  } catch (err) {
+    showToast(err?.data?.error || err?.message || "儲存行程失敗");
+  }
 });
 
-deleteEventBtn.addEventListener("click", () => {
+deleteEventBtn.addEventListener("click", async () => {
   if (!editingEventId) return;
-  groupData.events = groupData.events.filter((item) => item.id !== editingEventId);
-  saveGroupData(groupData);
-  renderAll();
-  closeModal();
-  showToast("已刪除行程");
+  if (!authToken) {
+    showToast("請先登入後再刪除行程");
+    return;
+  }
+
+  const targetId = editingEventId;
+
+  try {
+    await api(`/events/${encodeURIComponent(targetId)}`, "DELETE");
+    await loadGroupEvents(currentGroup);
+    closeModal();
+    showToast("已刪除行程");
+  } catch (err) {
+    showToast(err?.data?.error || err?.message || "刪除行程失敗");
+  }
 });
 
 document.getElementById("insertTemplateBtn").addEventListener("click", () => {
@@ -545,24 +583,70 @@ document.getElementById("copyCodeBtn").addEventListener("click", async () => {
   }
 });
 
-document.getElementById("joinGroupBtn").addEventListener("click", () => {
+document.getElementById("joinGroupBtn").addEventListener("click", async () => {
   const code = joinGroupInput.value.trim().toUpperCase();
   if (!code) return;
-  currentGroup = code;
-  localStorage.setItem(ACTIVE_GROUP_KEY, currentGroup);
-  groupData = loadGroupData(currentGroup);
-  joinGroupInput.value = "";
-  renderAll();
-  showToast(`已切換至群組 ${currentGroup}`);
+  if (!authToken) {
+    showToast("請先登入後再切換群組");
+    return;
+  }
+
+  try {
+    const groupRes = await api(`/groups/${encodeURIComponent(code)}`);
+    await loadGroupEvents(code, { throwOnError: true });
+    currentGroup = code;
+    localStorage.setItem(ACTIVE_GROUP_KEY, currentGroup);
+    if (Array.isArray(groupRes?.group?.members) && groupRes.group.members.length > 0) {
+      groupData.members = groupRes.group.members;
+      renderSidebar();
+    }
+    joinGroupInput.value = "";
+    showToast(`已切換至群組 ${currentGroup}`);
+  } catch (err) {
+    showToast(err?.data?.error || err?.message || `找不到群組 ${code} 或切換失敗`);
+  }
 });
 
-document.getElementById("newGroupBtn").addEventListener("click", () => {
+document.getElementById("newGroupBtn").addEventListener("click", async () => {
+  if (!authToken) {
+    showToast("請先登入後再建立群組");
+    return;
+  }
+
   const randomCode = "GRP-" + Math.random().toString(36).substring(2, 6).toUpperCase();
-  currentGroup = randomCode;
-  localStorage.setItem(ACTIVE_GROUP_KEY, currentGroup);
-  groupData = loadGroupData(currentGroup);
-  renderAll();
-  showToast(`已建立新群組 ${currentGroup}`);
+  const initialMembers = [
+    ...(currentAuthUser?.name || currentUser
+      ? [{ name: currentAuthUser?.name || currentUser, color: "#10a37f" }]
+      : []),
+    ...DEFAULT_MEMBERS
+  ].filter((member, index, arr) => arr.findIndex((item) => item.name === member.name) === index);
+
+  try {
+    const created = await api("/groups", "POST", {
+      groupCode: randomCode,
+      members: initialMembers
+    });
+    const nextCode = String(
+      created?.groupCode || created?.group?.groupCode || randomCode
+    )
+      .trim()
+      .toUpperCase();
+
+    currentGroup = nextCode;
+    localStorage.setItem(ACTIVE_GROUP_KEY, currentGroup);
+    groupData = {
+      groupCode: nextCode,
+      members: Array.isArray(created?.group?.members) && created.group.members.length > 0
+        ? created.group.members
+        : initialMembers,
+      events: []
+    };
+
+    await loadGroupEvents(currentGroup, { throwOnError: true });
+    showToast(`已建立新群組 ${currentGroup}`);
+  } catch (err) {
+    showToast(err?.data?.error || err?.message || "建立群組失敗");
+  }
 });
 
 currentUserInput.addEventListener("change", () => {
@@ -575,7 +659,6 @@ currentUserInput.addEventListener("change", () => {
       name: currentUser,
       color: palette[groupData.members.length % palette.length]
     });
-    saveGroupData(groupData);
     renderSidebar();
   }
 });
@@ -592,24 +675,41 @@ document.getElementById("exportJsonBtn").addEventListener("click", () => {
   showToast("已匯出群組 JSON 備份");
 });
 
-document.getElementById("importJsonInput").addEventListener("change", (e) => {
+document.getElementById("importJsonInput").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = () => {
+  reader.onload = async () => {
     try {
       const parsed = JSON.parse(reader.result);
       if (!Array.isArray(parsed.events)) throw new Error("格式不符");
-      parsed.groupCode = parsed.groupCode || currentGroup;
-      parsed.members = Array.isArray(parsed.members) ? parsed.members : DEFAULT_MEMBERS;
-      groupData = parsed;
-      currentGroup = groupData.groupCode;
+      if (!authToken) {
+        showToast("請先登入後再匯入行程");
+        return;
+      }
+      const targetGroup = parsed.groupCode || currentGroup;
+      for (const ev of parsed.events) {
+        const payload = {
+          title: String(ev.title || "").trim(),
+          date: ev.date || formatDateStr(new Date()),
+          startTime: ev.startTime || "14:00",
+          endTime: ev.endTime || "15:00",
+          location: String(ev.location || "").trim(),
+          attendees: String(ev.attendees || currentUser).trim(),
+          color: ev.color || "#10a37f",
+          description: String(ev.description || "").trim(),
+          minutes: String(ev.minutes || "")
+        };
+        if (payload.title) {
+          await api(`/groups/${encodeURIComponent(targetGroup)}/events`, "POST", payload);
+        }
+      }
+      currentGroup = targetGroup;
       localStorage.setItem(ACTIVE_GROUP_KEY, currentGroup);
-      saveGroupData(groupData);
-      renderAll();
+      await loadGroupEvents(currentGroup);
       showToast("已匯入群組資料");
     } catch {
-      showToast("JSON 檔案格式不正確");
+      showToast("JSON 檔案格式不正確或匯入失敗");
     }
   };
   reader.readAsText(file);
