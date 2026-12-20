@@ -5,7 +5,6 @@ require("dotenv").config();
 
 const Group = require("./models/Group");
 const Event = require("./models/Event");
-const User = require("./models/User");
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -23,7 +22,7 @@ app.get("/api/health", (req, res) => {
 //建立群組&利用代碼查群組->Group的API---------
 app.post("/api/groups", async (req, res) => {
   try {
-    const { groupCode, ownerID } = req.body;
+    const { groupCode, members } = req.body;
 
     // 檢查群組代碼
     if (!groupCode || typeof groupCode !== "string") {
@@ -32,31 +31,10 @@ app.post("/api/groups", async (req, res) => {
       });
     }
 
-    // 檢查擁有者 ID
-    if (!ownerID || !mongoose.Types.ObjectId.isValid(ownerID)) {
-      return res.status(400).json({
-        message: "請提供有效的使用者 ID"
-      });
-    }
-
-    // 確認使用者是否存在
-    const owner = await User.findById(ownerID);
-
-    if (!owner) {
-      return res.status(404).json({
-        message: "找不到此使用者"
-      });
-    }
-
     // 建立群組
     const newGroup = await Group.create({
       groupCode: groupCode.trim().toUpperCase(),
-      ownerID: owner._id,
-      members: [{
-        userID: owner._id,
-        name: owner.name,
-        color: "#10a37f"
-      }]
+      members: Array.isArray(members) ? members : []
     });
 
     res.status(201).json({
@@ -79,7 +57,6 @@ app.post("/api/groups", async (req, res) => {
     });
   }
 });
-
 
 app.get("/api/groups/:groupCode", async (req, res) => {
   try {
@@ -106,120 +83,7 @@ app.get("/api/groups/:groupCode", async (req, res) => {
   }
 });
 
-//更新群組資料
-
-app.put("/api/groups/:groupCode", async (req, res) => {
-  try {
-    const groupCode = req.params.groupCode.trim().toUpperCase();
-    const { members } = req.body;
-
-    // 檢查傳入資料
-    if (!Array.isArray(members)) {
-      return res.status(400).json({
-        message: "members 必須是陣列"
-      });
-    }
-
-    // 查詢原本的群組
-    const existingGroup = await Group.findOne({ groupCode });
-
-    if (!existingGroup) {
-      return res.status(404).json({
-        message: "找不到此群組"
-      });
-    }
-
-    // 檢查每位成員的 userID
-    for (const member of members) {
-      if (
-        !member ||
-        !member.userID ||
-        !mongoose.Types.ObjectId.isValid(member.userID)
-      ) {
-        return res.status(400).json({
-          message: "每位成員都必須提供有效的 userID"
-        });
-      }
-    }
-
-    // 取得所有成員的 User ID
-    const userIDs = [
-      ...new Set(members.map(member => String(member.userID)))
-    ];
-
-    // 確認使用者是否存在
-    const users = await User.find({
-      _id: { $in: userIDs }
-    });
-
-    if (users.length !== userIDs.length) {
-      return res.status(400).json({
-        message: "部分使用者不存在"
-      });
-    }
-
-    // 整理成員資料，以資料庫中的名稱為準
-    const newMembers = userIDs.map(userID => {
-      const user = users.find(
-        item => String(item._id) === userID
-      );
-
-      const originalMember = members.find(
-        item => String(item.userID) === userID
-      );
-
-      return {
-        userID: user._id,
-        name: user.name,
-        color: originalMember.color || "#10a37f"
-      };
-    });
-
-    // 確保群組擁有者仍然是成員
-    const owner = await User.findById(existingGroup.ownerID);
-
-    if (!owner) {
-      return res.status(500).json({
-        message: "找不到群組擁有者"
-      });
-    }
-
-    const ownerExists = newMembers.some(
-      member => String(member.userID) === String(owner._id)
-    );
-
-    if (!ownerExists) {
-      newMembers.push({
-        userID: owner._id,
-        name: owner.name,
-        color: "#10a37f"
-      });
-    }
-
-    // 更新群組成員
-    const group = await Group.findOneAndUpdate(
-      { groupCode },
-      { $set: { members: newMembers } },
-      { returnDocument: "after", runValidators: true }
-    );
-
-    res.json({
-      message: "群組成員更新成功",
-      group
-    });
-
-  } catch (error) {
-    console.error("Update group failed:", error);
-
-    res.status(500).json({
-      message: "更新群組失敗"
-    });
-  }
-});
-
-
 //新增&查詢行程->Event的API---------
-
 app.post("/api/events", async (req, res) => {
   try {
     const {
@@ -232,28 +96,8 @@ app.post("/api/events", async (req, res) => {
       color,
       description,
       minutes,
-      groupCodes,
-      createdBy
+      groupCodes
     } = req.body;
-
-    // 檢查建立者 ID
-    if (
-      !createdBy ||
-      !mongoose.Types.ObjectId.isValid(createdBy)
-    ) {
-      return res.status(400).json({
-        message: "請提供有效的建立者 ID"
-      });
-    }
-
-    // 確認建立者是否存在
-    const creator = await User.findById(createdBy);
-
-    if (!creator) {
-      return res.status(404).json({
-        message: "找不到此使用者"
-      });
-    }
 
     // 檢查群組代碼
     if (!Array.isArray(groupCodes) || groupCodes.length === 0) {
@@ -289,19 +133,6 @@ app.post("/api/events", async (req, res) => {
       });
     }
 
-    // 確認建立者是否為所有指定群組的成員
-    const isMemberOfAllGroups = groups.every(group =>
-      group.members.some(
-        member => String(member.userID) === String(creator._id)
-      )
-    );
-
-    if (!isMemberOfAllGroups) {
-      return res.status(403).json({
-        message: "建立者不是所有指定群組的成員"
-      });
-    }
-
     // 將參與者轉換成字串陣列
     const attendeeList = Array.isArray(attendees)
       ? attendees
@@ -320,8 +151,7 @@ app.post("/api/events", async (req, res) => {
       color,
       description,
       minutes,
-      groupIds: groups.map(group => group._id),
-      createdBy: creator._id
+      groupIds: groups.map(group => group._id)
     });
 
     res.status(201).json({
@@ -337,7 +167,6 @@ app.post("/api/events", async (req, res) => {
     });
   }
 });
-
 
 app.get("/api/groups/:groupCode/events", async (req, res) => {
   try {
@@ -421,15 +250,6 @@ app.put("/api/events/:id", async (req, res) => {
       });
     }
 
-    // 查詢原本的行程
-    const existingEvent = await Event.findById(eventId);
-
-    if (!existingEvent) {
-      return res.status(404).json({
-        message: "找不到此行程"
-      });
-    }
-
     const {
       title,
       date,
@@ -450,7 +270,6 @@ app.put("/api/events/:id", async (req, res) => {
       });
     }
 
-    // 統一群組代碼格式並移除重複項目
     const normalizedCodes = [
       ...new Set(
         groupCodes.map(code =>
@@ -473,20 +292,6 @@ app.put("/api/events/:id", async (req, res) => {
     if (groups.length !== normalizedCodes.length) {
       return res.status(404).json({
         message: "部分指定的群組不存在"
-      });
-    }
-
-    // 確認原建立者是否仍是所有指定群組的成員
-    const creatorIsMember = groups.every(group =>
-      group.members.some(
-        member =>
-          String(member.userID) === String(existingEvent.createdBy)
-      )
-    );
-
-    if (!creatorIsMember) {
-      return res.status(403).json({
-        message: "行程建立者不是所有指定群組的成員"
       });
     }
 
@@ -518,6 +323,13 @@ app.put("/api/events/:id", async (req, res) => {
       }
     );
 
+    // 確認行程是否存在
+    if (!updatedEvent) {
+      return res.status(404).json({
+        message: "找不到此行程"
+      });
+    }
+
     res.json({
       message: "行程修改成功",
       event: updatedEvent
@@ -532,8 +344,8 @@ app.put("/api/events/:id", async (req, res) => {
   }
 });
 
-
 //刪除行程
+// 刪除行程
 app.delete("/api/events/:id", async (req, res) => {
   try {
     const eventId = req.params.id;
@@ -545,36 +357,15 @@ app.delete("/api/events/:id", async (req, res) => {
       });
     }
 
-    // 尋找原本的行程
-    const event = await Event.findById(eventId);
+    // 尋找並刪除行程
+    const deletedEvent = await Event.findByIdAndDelete(eventId);
 
-    if (!event) {
+    // 確認行程是否存在
+    if (!deletedEvent) {
       return res.status(404).json({
         message: "找不到此行程"
       });
     }
-
-    // 尋找行程所屬群組
-    const groups = await Group.find({
-      _id: { $in: event.groupIds }
-    });
-
-    // 確認建立者仍然是所有群組的成員
-    const creatorIsMember = groups.every(group =>
-      group.members.some(
-        member =>
-          String(member.userID) === String(event.createdBy)
-      )
-    );
-
-    if (!creatorIsMember) {
-      return res.status(403).json({
-        message: "行程建立者不是所有群組的成員"
-      });
-    }
-
-    // 刪除行程
-    const deletedEvent = await Event.findByIdAndDelete(eventId);
 
     res.json({
       message: "行程刪除成功",
@@ -587,65 +378,6 @@ app.delete("/api/events/:id", async (req, res) => {
     res.status(500).json({
       message: "刪除行程失敗"
     });
-  }
-});
-
-//刪除群組
-//若底下的Event處於無群組狀態則會刪除
-app.delete("/api/groups/:groupCode", async (req, res) => {
-  const session = await mongoose.startSession();
-
-  try {
-    const groupCode = req.params.groupCode.trim().toUpperCase();
-
-    let deletedGroup = null;
-
-    await session.withTransaction(async () => {
-
-      // 尋找群組
-      const group = await Group.findOne({ groupCode }).session(session);
-
-      if (!group) {
-        const error = new Error("找不到此群組");
-        error.status = 404;
-        throw error;
-      }
-
-      // 刪除群組
-      await Group.findByIdAndDelete(group._id).session(session);
-
-      // 從所有行程中移除此群組 ID
-      await Event.updateMany(
-        { groupIds: group._id },
-        { $pull: { groupIds: group._id } },
-        { session }
-      );
-
-      // 刪除已經沒有任何群組的行程
-      await Event.deleteMany(
-        { groupIds: { $size: 0 } },
-        { session }
-      );
-
-      deletedGroup = group;
-    });
-
-    res.json({
-      message: "群組刪除成功",
-      group: deletedGroup
-    });
-
-  } catch (error) {
-    console.error("Delete group failed:", error);
-
-    res.status(error.status || 500).json({
-      message: error.status === 404
-        ? error.message
-        : "刪除群組失敗"
-    });
-
-  } finally {
-    await session.endSession();
   }
 });
 
