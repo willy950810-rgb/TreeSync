@@ -2,6 +2,14 @@ const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
 const express = require("express");
+const User = require("../models/User");
+const records = new Map();
+User.collection.insertOne = async doc => {
+  if (records.has(doc.email)) throw Object.assign(new Error(), { code: 11000 });
+  records.set(doc.email, doc);
+  return { insertedId: doc._id };
+};
+User.collection.findOne = async ({ email }) => records.get(email) || null;
 let server, base;
 
 before(async () => {
@@ -37,6 +45,8 @@ test("400 invalid registration", async () => {
 test("201 register, 409 duplicate, 401 wrong password", async () => {
   const { user } = await request("register", 201, account);
   assert.ok(user.id);
+  assert.match(records.get(email).passwordHash, /^scrypt:[a-f0-9]{32}:[a-f0-9]{128}$/);
+  assert.equal(records.get(email).password, undefined);
   assert.deepEqual(user, { id: user.id, name: account.name, email });
   await request("register", 409, { ...account, email: email.toUpperCase() });
   await request("login", 401, { email, password: "wrong-password" });
