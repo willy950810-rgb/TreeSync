@@ -1,6 +1,8 @@
 const express = require("express");
 const path = require("node:path");
 const Group = require("./models/Group");
+const { requireAuth } = require("./middleware/auth");
+const { isMember } = require("./middleware/membership");
 const app = express();
 
 app.use(express.json());
@@ -16,7 +18,7 @@ function fail(res, status, error) {
   return res.status(status).json({ error, message: error });
 }
 
-app.post("/api/groups", async (req, res) => {
+app.post("/api/groups", requireAuth, async (req, res) => {
   const { groupCode, members = [] } = req.body ?? {};
   if (typeof groupCode !== "string" || !groupCode.trim()) {
     return fail(res, 400, "請提供有效的群組代碼");
@@ -27,7 +29,12 @@ app.post("/api/groups", async (req, res) => {
   )) return fail(res, 400, "請檢查成員姓名與顏色");
 
   try {
-    const group = await Group.create({ groupCode: groupCode.trim().toUpperCase(), members });
+    // Legacy clients send display names. Never grant membership from that list.
+    const group = await Group.create({
+      groupCode: groupCode.trim().toUpperCase(),
+      ownerID: req.user.id,
+      members: [{ userID: req.user.id, name: req.user.name }]
+    });
     res.status(201).json({ message: "群組建立成功", group });
   } catch (err) {
     if (err.code === 11000) return fail(res, 409, "此群組代碼已經存在");
@@ -35,11 +42,27 @@ app.post("/api/groups", async (req, res) => {
   }
 });
 
-app.get("/api/groups/:groupCode", async (req, res) => {
+app.get("/api/groups/:groupCode", requireAuth, async (req, res) => {
   const groupCode = req.params.groupCode.trim().toUpperCase();
   if (!groupCode) return fail(res, 400, "請提供有效的群組代碼");
   const group = await Group.findOne({ groupCode });
   if (!group) return fail(res, 404, "找不到此群組");
+  if (!isMember(group, req.user)) return fail(res, 403, "請先加入群組");
+  res.json({ group });
+});
+
+app.post("/api/groups/:groupCode/join", requireAuth, async (req, res) => {
+  const groupCode = req.params.groupCode.trim().toUpperCase();
+  const member = { userID: req.user.id, name: req.user.name };
+  // Atomic membership check prevents duplicate entries on concurrent joins.
+  const updated = await Group.findOneAndUpdate(
+    { groupCode, "members.userID": { $ne: req.user.id } },
+    { $push: { members: member } },
+    { returnDocument: "after", runValidators: true }
+  );
+  const group = updated || await Group.findOne({ groupCode });
+  if (!group) return fail(res, 404, "找不到此群組");
+  if (!isMember(group, req.user)) return fail(res, 403, "無法加入群組");
   res.json({ group });
 });
 

@@ -3,9 +3,9 @@
 TreeSync 讓小組以月曆或列表安排會議，在行程中記錄時間、地點、參與者與會議紀錄，並支援 JSON 備份與匯入。
 
 **目前進度（2026-12-20，`feature/backend-integration`）**
-註冊、登入和登出已串接後端。這個分支的月曆仍將行程寫入瀏覽器的 `localStorage`，前端串接行程 API 的變更見 [PR #6](https://github.com/willy950810-rgb/TreeSync/pull/6)。要驗證 MongoDB 資料保存，請使用下方的 API 測試流程。
+前端已接入登入和行程 API。加入群組的按鈕仍需接上 POST /api/groups/:groupCode/join。
 
-> 目前只適合使用測試資料。群組 API 尚未要求登入，行程 API 只驗證登入狀態，尚未限制群組成員與行程建立者的操作權限。完成權限驗證前請勿公開部署。
+> 只使用測試資料。知道群組代碼的登入者可主動加入。舊資料缺少帳號關聯時請先確認擁有者，再另行遷移。
 
 ## 系統架構
 
@@ -26,27 +26,29 @@ flowchart TB
         Events["行程 API"]
         Groups["群組 API"]
         Models["Mongoose 資料模型"]
-        Auth <-->|帳號與登入狀態| Memory
+        Auth <-->|登入狀態| Memory
+        Auth -->|帳號| Models
         Guard -->|查詢登入狀態| Memory
         Guard -->|驗證通過| Events
+        Guard --> Groups
         Events --> Models
         Groups --> Models
     end
     Web -->|HTML、CSS、JavaScript| UI
     UI -->|Fetch| Auth
     UI -.->|行程操作| Guard
-    UI -.->|建立與查詢群組| Groups
-    Models <-->|讀寫群組與行程| Atlas[("MongoDB Atlas")]
+    UI -->|群組操作| Guard
+    Models <-->|帳號、群組與行程| Atlas[("MongoDB Atlas")]
 ```
 
 | 資料 | 儲存位置 | 重啟後端後 |
 |---|---|---|
-| 帳號與登入狀態 | Node.js 記憶體 | 需重新註冊及登入 |
+| 帳號 | MongoDB Atlas | 用原帳號重新登入 |
 | 前端登入 Token | 網頁記憶體 | 原 Token 失效，重新整理網頁也會清除 Token |
-| 本分支的月曆行程 | 瀏覽器 localStorage | 同一瀏覽器與來源可讀取，其他裝置不會同步 |
+| 登入狀態 | Node.js 記憶體 | 需重新登入 |
 | API 建立的群組與行程 | MongoDB Atlas | 可重新查詢 |
 
-群組使用唯一的 `groupCode`，後端會去除頭尾空白並轉為大寫。行程的 `groupIds` 存放一個或多個群組的 MongoDB ObjectId。網址中的 `groupId` 則填群組代碼。成員目前只有名稱與顏色，尚未連結使用者帳號。
+群組代碼會去除頭尾空白並轉為大寫。ownerID 與 members[].userID 連到使用者。行程以 groupIds 連到群組，以 createdBy 記錄建立者。任一所屬群組的成員可讀取，修改及刪除需同時加入所有相關群組。
 
 ## 本機啟動
 
@@ -86,8 +88,9 @@ npm.cmd start
 | POST /api/auth/login | 否 | email、password，200 回傳 user、token、expiresAt |
 | GET /api/auth/me | 是 | 200，目前使用者 |
 | POST /api/auth/logout | 是 | 204，無本文 |
-| POST /api/groups | 否 | groupCode、選填 members，201 回傳 group |
-| GET /api/groups/:groupCode | 否 | 200，群組資料 |
+| POST /api/groups | 是 | 傳入 groupCode，201 回傳 group，建立者自動加入 |
+| GET /api/groups/:groupCode | 是 | 200 回傳 group，非成員 403 |
+| POST /api/groups/:groupCode/join | 是 | 200 回傳 group，重複加入不新增成員 |
 | GET /api/groups/:groupId/events | 是 | 200，按日期與開始時間排序的行程陣列 |
 | POST /api/groups/:groupId/events | 是 | 行程表單，201 回傳新增的行程 |
 | GET /api/events/:id | 是 | 200，回傳含 event 的物件 |
@@ -118,16 +121,16 @@ npm.cmd start
 
 ## 測試與驗收
 
-在 `backend` 執行 `npm.cmd test`。目前 16 項測試涵蓋登入與登出、錯誤回應、群組驗證、行程 CRUD 和多群組操作。測試會模擬資料庫讀寫，不需連線至 Atlas。
+在 backend 執行 npm.cmd test。20 項測試使用模擬資料庫，不會寫入 Atlas。
 
 另用 API 工具在測試資料庫驗證重啟後的資料保存：
 
 1. 註冊、登入並取得 Token。用 POST /api/groups 建立一個未使用過的測試群組代碼。
 2. 用 POST /api/groups/:groupId/events 新增上方範例，記下回傳的 id。用 GET 查詢同群組行程，確認該筆資料存在。
-3. 停止並重新啟動後端。確認健康檢查的 uptimeSeconds 已重計，重新註冊並登入，取得新 Token。
+3. 重新啟動後端，用原帳號登入取得新 Token，確認不必重新註冊。
 4. 查詢同一群組，比對行程 id、標題、日期與起訖時間。確認後只刪除自己建立的測試行程。
 
-本分支已完成一次重啟驗證。後端重啟 27 秒時，查回約 414 秒前建立的行程，以上欄位均相符。
+先前的重啟驗證只涵蓋行程。新版帳號與成員關聯需另行驗收。
 
 ## Render 部署準備
 

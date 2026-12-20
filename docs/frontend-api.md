@@ -23,7 +23,7 @@ user 含 id、name、email。姓名去除頭尾空白後 1–50 字，Email 必�
 
 ## 行程
 
-所有行程請求都要帶 Authorization Bearer Token。網址中的 groupId 填 groupCode，例如 TEAM-2026。若群組不存在會收到 404。先用 POST /api/groups 傳送 {"groupCode":"TEAM-2026"} 建立測試群組，已存在時可用 GET /api/groups/TEAM-2026 確認。前端本機建立的群組不會自動同步。
+群組及行程請求都要帶 Bearer Token。建立群組用 POST /api/groups，傳入 {"groupCode":"TEAM-2026"}。建立者自動加入。使用者明確選擇加入時呼叫 POST /api/groups/:groupCode/join。切換已加入的群組用 GET /api/groups/:groupCode，讀取 group.members 中的 userID、name、color。非成員查詢回傳 403，請勿自動加入。
 
 | 方法與路徑 | 傳送內容 | 成功回應 |
 |---|---|---|
@@ -94,5 +94,5 @@ authToken = "";
 
 - 400 檢查表單格式，401 登入失敗或憑證失效，404 行程不存在，409 Email 重複。一般錯誤訊息讀取 result.error。
 - 驗收時確認登入後能取得本人資料、登出後舊 Token 回傳 401、修改後重新查詢仍保留新值、刪除後列表不再顯示該筆。
-- 帳號和登入狀態仍在記憶體中。重啟後重新註冊登入，再查詢相同群組，驗證 MongoDB 仍保留行程。
-- 行程 API 已檢查登入，尚未限制群組成員權限。只使用測試資料，避免公開部署。
+- 重啟後用原帳號重新登入，再查詢相同群組和行程。
+- 任一所屬群組成員可讀取行程。修改或刪除須加入所有相關群組。依行程 ID 操作時，無權限回傳 404。

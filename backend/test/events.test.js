@@ -5,10 +5,11 @@ const { once } = require("node:events");
 const { createSession } = require("../middleware/auth");
 const Event = require("../models/Event");
 const Group = require("../models/Group");
-const token = createSession({ id: "test-user" }).token;
+const id = "0123456789abcdef01234567";
+const token = createSession({ id }).token;
 
 // Keep Mongoose casting and validation, replace database I/O only.
-const groups = ["TEAM-2026", "B"].map(groupCode => new Group({ groupCode }));
+const groups = ["TEAM-2026", "B"].map(groupCode => new Group({ groupCode, ownerID: id, members: [{ userID: id, name: "Alice" }] }));
 const rows = new Map();
 Group.findOne = async ({ groupCode }) => groups.find(g => g.groupCode === groupCode);
 Group.find = async ({ groupCode }) => groups.filter(g => groupCode.$in.includes(g.groupCode));
@@ -46,9 +47,9 @@ before(async () => {
 });
 after(() => server.close());
 
-async function request(method, path, status, body) {
+async function request(method, path, status, body, session = token) {
   const result = await fetch(base + path, {
-    method, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify(body)
+    method, headers: { Authorization: "Bearer " + session, "Content-Type": "application/json" }, body: JSON.stringify(body)
   });
   assert.equal(result.status, status);
   if (status !== 204) return result.json();
@@ -124,5 +125,35 @@ test("multi-group create and replace share the calendar collection", async () =>
   await request("PUT", path, 200, { ...input, groupCodes: ["B"] });
   assert.deepEqual(await request("GET", group, 200), []);
   assert.equal((await request("GET", "/groups/B/events", 200))[0].id, event._id);
+  await request("DELETE", path, 204);
+});
+
+test("outsider cannot read or change events, creator comes from session", async () => {
+  const outsider = createSession({ id: "ffffffffffffffffffffffff" }).token;
+  await request("POST", group, 400, { ...input, createdBy: id });
+  const created = await request("POST", group, 201, input);
+  const path = "/events/" + created.id;
+  await request("GET", group, 403, undefined, outsider);
+  await request("POST", group, 403, input, outsider);
+  for (const method of ["GET", "PATCH", "DELETE"]) {
+    await request(method, path, 404, method === "PATCH" ? input : undefined, outsider);
+  }
+  assert.equal((await request("GET", path, 200)).event.createdBy, id);
+  await request("DELETE", path, 204);
+});
+
+test("a shared event requires all groups for writes", async t => {
+  const userID = "aaaaaaaaaaaaaaaaaaaaaaaa";
+  const second = createSession({ id: userID }).token;
+  groups[0].members.push({ userID, name: "Bob" });
+  t.after(() => groups[0].members.pop());
+  const payload = { ...input, groupCodes: ["TEAM-2026", "B"] };
+  await request("POST", "/events", 403, payload, second);
+  const { event } = await request("POST", "/events", 201, payload);
+  const path = "/events/" + event._id;
+  await request("GET", path, 200, undefined, second);
+  await request("PUT", path, 404, { ...input, groupCodes: ["TEAM-2026"] }, second);
+  await request("PATCH", path, 404, input, second);
+  await request("DELETE", path, 404, undefined, second);
   await request("DELETE", path, 204);
 });
