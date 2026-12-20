@@ -13,6 +13,7 @@ const port = process.env.PORT || 3000;
 app.use(express.json());
 app.use("/api/auth", require("./routes/auth"));
 app.use("/api", require("./routes/events"));
+app.use("/api/groups", require("./routes/groups"));
 
 app.use(express.static(path.join(__dirname, "..", "frontend")));
 

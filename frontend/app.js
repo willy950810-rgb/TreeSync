@@ -138,15 +138,18 @@ function buildEventPayload() {
   return raw;
 }
 
-async function loadGroupEvents(groupCode = currentGroup) {
+async function loadGroupEvents(groupCode = currentGroup, { throwOnError = false } = {}) {
   const code = encodeURIComponent(groupCode);
   if (!authToken) {
     groupData = {
-      groupCode,
+      groupCode: currentGroup,
       members: groupData.members || DEFAULT_MEMBERS,
       events: []
     };
     renderAll();
+    if (throwOnError) {
+      throw new Error("請先登入後再切換群組");
+    }
     return;
   }
 
@@ -159,6 +162,9 @@ async function loadGroupEvents(groupCode = currentGroup) {
     };
     renderAll();
   } catch (err) {
+    if (throwOnError) {
+      throw err;
+    }
     groupData = {
       groupCode,
       members: groupData.members || DEFAULT_MEMBERS,
@@ -580,19 +586,67 @@ document.getElementById("copyCodeBtn").addEventListener("click", async () => {
 document.getElementById("joinGroupBtn").addEventListener("click", async () => {
   const code = joinGroupInput.value.trim().toUpperCase();
   if (!code) return;
-  currentGroup = code;
-  localStorage.setItem(ACTIVE_GROUP_KEY, currentGroup);
-  joinGroupInput.value = "";
-  await loadGroupEvents(currentGroup);
-  showToast(`已切換至群組 ${currentGroup}`);
+  if (!authToken) {
+    showToast("請先登入後再切換群組");
+    return;
+  }
+
+  try {
+    const groupRes = await api(`/groups/${encodeURIComponent(code)}`);
+    await loadGroupEvents(code, { throwOnError: true });
+    currentGroup = code;
+    localStorage.setItem(ACTIVE_GROUP_KEY, currentGroup);
+    if (Array.isArray(groupRes?.group?.members) && groupRes.group.members.length > 0) {
+      groupData.members = groupRes.group.members;
+      renderSidebar();
+    }
+    joinGroupInput.value = "";
+    showToast(`已切換至群組 ${currentGroup}`);
+  } catch (err) {
+    showToast(err?.data?.error || err?.message || `找不到群組 ${code} 或切換失敗`);
+  }
 });
 
 document.getElementById("newGroupBtn").addEventListener("click", async () => {
+  if (!authToken) {
+    showToast("請先登入後再建立群組");
+    return;
+  }
+
   const randomCode = "GRP-" + Math.random().toString(36).substring(2, 6).toUpperCase();
-  currentGroup = randomCode;
-  localStorage.setItem(ACTIVE_GROUP_KEY, currentGroup);
-  await loadGroupEvents(currentGroup);
-  showToast(`已建立新群組 ${currentGroup}`);
+  const initialMembers = [
+    ...(currentAuthUser?.name || currentUser
+      ? [{ name: currentAuthUser?.name || currentUser, color: "#10a37f" }]
+      : []),
+    ...DEFAULT_MEMBERS
+  ].filter((member, index, arr) => arr.findIndex((item) => item.name === member.name) === index);
+
+  try {
+    const created = await api("/groups", "POST", {
+      groupCode: randomCode,
+      members: initialMembers
+    });
+    const nextCode = String(
+      created?.groupCode || created?.group?.groupCode || randomCode
+    )
+      .trim()
+      .toUpperCase();
+
+    currentGroup = nextCode;
+    localStorage.setItem(ACTIVE_GROUP_KEY, currentGroup);
+    groupData = {
+      groupCode: nextCode,
+      members: Array.isArray(created?.group?.members) && created.group.members.length > 0
+        ? created.group.members
+        : initialMembers,
+      events: []
+    };
+
+    await loadGroupEvents(currentGroup, { throwOnError: true });
+    showToast(`已建立新群組 ${currentGroup}`);
+  } catch (err) {
+    showToast(err?.data?.error || err?.message || "建立群組失敗");
+  }
 });
 
 currentUserInput.addEventListener("change", () => {
