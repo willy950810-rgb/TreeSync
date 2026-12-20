@@ -3,13 +3,6 @@
 const ACTIVE_GROUP_KEY = "treesync_active_group";
 const USER_NAME_KEY = "treesync_user_name";
 
-const DEFAULT_MEMBERS = [
-  { name: "小明", color: "#10a37f" },
-  { name: "小華", color: "#2563eb" },
-  { name: "阿哲", color: "#d97706" },
-  { name: "怡君", color: "#db2777" }
-];
-
 function formatDateStr(date) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");
@@ -17,7 +10,7 @@ function formatDateStr(date) {
   return `${y}-${m}-${d}`;
 }
 
-let currentGroup = localStorage.getItem(ACTIVE_GROUP_KEY) || "TEAM-2026";
+let currentGroup = localStorage.getItem(ACTIVE_GROUP_KEY) || null;
 let currentUser = localStorage.getItem(USER_NAME_KEY) || "小明";
 let viewDate = new Date();
 let currentView = "month"; // "month" | "list"
@@ -568,7 +561,7 @@ document.getElementById("importJsonInput").addEventListener("change", (e) => {
       const parsed = JSON.parse(reader.result);
       if (!Array.isArray(parsed.events)) throw new Error("格式不符");
       parsed.groupCode = parsed.groupCode || currentGroup;
-      parsed.members = Array.isArray(parsed.members) ? parsed.members : DEFAULT_MEMBERS;
+      parsed.members = Array.isArray(parsed.members) ? parsed.members : [];
       groupData = parsed;
       currentGroup = groupData.groupCode;
       localStorage.setItem(ACTIVE_GROUP_KEY, currentGroup);
