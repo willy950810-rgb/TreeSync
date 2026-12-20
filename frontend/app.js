@@ -69,6 +69,8 @@ const listView = document.getElementById("listView");
 const calendarView = document.getElementById("calendarView");
 const groupCodeDisplay = document.getElementById("groupCodeDisplay");
 const joinGroupInput = document.getElementById("joinGroupInput");
+const joinGroupBtn = document.getElementById("joinGroupBtn");
+const joinGroupApiBtn = document.getElementById("joinGroupApiBtn");
 const currentUserInput = document.getElementById("currentUserInput");
 const memberList = document.getElementById("memberList");
 
@@ -101,6 +103,18 @@ function renderAuthUI() {
     authStatusText.textContent = "尚未登入";
     logoutBtn.style.display = "none";
   }
+}
+
+function resetGroupState() {
+  currentGroup = "";
+  localStorage.removeItem(ACTIVE_GROUP_KEY);
+  groupData = {
+    groupCode: "尚未選擇",
+    members: [],
+    events: []
+  };
+  if (joinGroupInput) joinGroupInput.value = "";
+  renderAll();
 }
 
 async function fetchCurrentUser() {
@@ -173,6 +187,20 @@ async function loadGroupEvents(groupCode = currentGroup, { throwOnError = false 
     renderAll();
     showToast(err?.data?.error || err?.message || "載入行程失敗");
   }
+}
+
+async function loadAndActivateGroup(code, groupMeta = null) {
+  await loadGroupEvents(code, { throwOnError: true });
+  currentGroup = code;
+  localStorage.setItem(ACTIVE_GROUP_KEY, currentGroup);
+
+  const members = groupMeta?.group?.members ?? groupMeta?.members;
+  if (Array.isArray(members) && members.length > 0) {
+    groupData.members = members;
+    renderSidebar();
+  }
+
+  if (joinGroupInput) joinGroupInput.value = "";
 }
 
 function showToast(msg) {
@@ -386,8 +414,11 @@ if (authForm) {
     try {
       const result = await api("/auth/login", "POST", { email, password });
       authToken = result?.token || "";
+      resetGroupState(); // 登入新帳號時先清空上一位使用者的群組資料
       await fetchCurrentUser();
-      await loadGroupEvents(currentGroup);
+      if (currentGroup) {
+        await loadGroupEvents(currentGroup);
+      }
       if (authPasswordInput) authPasswordInput.value = "";
       showToast("登入成功");
     } catch (err) {
@@ -413,8 +444,8 @@ if (registerBtn) {
       await api("/auth/register", "POST", { name, email, password });
       const loginResult = await api("/auth/login", "POST", { email, password });
       authToken = loginResult?.token || "";
+      resetGroupState();
       await fetchCurrentUser();
-      await loadGroupEvents(currentGroup);
       if (authPasswordInput) authPasswordInput.value = "";
       showToast("註冊並登入成功");
     } catch (err) {
@@ -436,9 +467,8 @@ if (logoutBtn) {
     } finally {
       authToken = "";
       currentAuthUser = null;
-      groupData.events = [];
+      resetGroupState();
       renderAuthUI();
-      renderAll();
       showToast("已登出");
     }
   });
@@ -498,6 +528,10 @@ eventForm.addEventListener("submit", async (e) => {
   }
 
   const targetId = editingEventId;
+  if (!targetId && !currentGroup) {
+    showToast("請先切換或建立共享群組");
+    return;
+  }
 
   try {
     if (targetId) {
@@ -583,29 +617,52 @@ document.getElementById("copyCodeBtn").addEventListener("click", async () => {
   }
 });
 
-document.getElementById("joinGroupBtn").addEventListener("click", async () => {
-  const code = joinGroupInput.value.trim().toUpperCase();
-  if (!code) return;
-  if (!authToken) {
-    showToast("請先登入後再切換群組");
-    return;
-  }
-
-  try {
-    const groupRes = await api(`/groups/${encodeURIComponent(code)}`);
-    await loadGroupEvents(code, { throwOnError: true });
-    currentGroup = code;
-    localStorage.setItem(ACTIVE_GROUP_KEY, currentGroup);
-    if (Array.isArray(groupRes?.group?.members) && groupRes.group.members.length > 0) {
-      groupData.members = groupRes.group.members;
-      renderSidebar();
+// 按鈕 1：切換群組（只驗證與載入，非成員收到 403 時提示改按「加入」）
+if (joinGroupBtn) {
+  joinGroupBtn.addEventListener("click", async () => {
+    const code = joinGroupInput?.value.trim().toUpperCase() || "";
+    if (!code) return;
+    if (!authToken) {
+      showToast("請先登入後再切換群組");
+      return;
     }
-    joinGroupInput.value = "";
-    showToast(`已切換至群組 ${currentGroup}`);
-  } catch (err) {
-    showToast(err?.data?.error || err?.message || `找不到群組 ${code} 或切換失敗`);
-  }
-});
+
+    try {
+      const groupRes = await api(`/groups/${encodeURIComponent(code)}`);
+      await loadAndActivateGroup(code, groupRes);
+      showToast(`已切換至群組 ${currentGroup}`);
+    } catch (err) {
+      if (err?.status === 403) {
+        showToast(`你尚未加入群組 ${code}，請改按「加入」`);
+        return;
+      }
+      showToast(err?.data?.error || err?.message || `找不到群組 ${code} 或切換失敗`);
+    }
+  });
+}
+
+// 按鈕 2：加入群組（明確呼叫 POST /api/groups/:groupCode/join）
+if (joinGroupApiBtn) {
+  joinGroupApiBtn.addEventListener("click", async () => {
+    const code = joinGroupInput?.value.trim().toUpperCase() || "";
+    if (!code) {
+      showToast("請先輸入群組代碼");
+      return;
+    }
+    if (!authToken) {
+      showToast("請先登入後再加入群組");
+      return;
+    }
+
+    try {
+      const joinRes = await api(`/groups/${encodeURIComponent(code)}/join`, "POST");
+      await loadAndActivateGroup(code, joinRes);
+      showToast(`已加入並切換至群組 ${currentGroup}`);
+    } catch (err) {
+      showToast(err?.data?.error || err?.message || `加入群組 ${code} 失敗`);
+    }
+  });
+}
 
 document.getElementById("newGroupBtn").addEventListener("click", async () => {
   if (!authToken) {
@@ -650,17 +707,22 @@ document.getElementById("newGroupBtn").addEventListener("click", async () => {
 });
 
 currentUserInput.addEventListener("change", () => {
+  const prevUser = currentUser;
   const name = currentUserInput.value.trim() || "匿名成員";
   currentUser = name;
   localStorage.setItem(USER_NAME_KEY, currentUser);
-  if (!groupData.members.some((m) => m.name === currentUser)) {
-    const palette = ["#0d9488", "#4f46e5", "#ea580c", "#c026d3"];
-    groupData.members.push({
-      name: currentUser,
-      color: palette[groupData.members.length % palette.length]
-    });
-    renderSidebar();
-  }
+
+  const palette = ["#10a37f", "#2563eb", "#d97706", "#db2777", "#0d9488", "#4f46e5", "#ea580c", "#c026d3"];
+  const oldMember = groupData.members.find((m) => m.name === prevUser);
+  const keepColor = oldMember?.color || palette[groupData.members.length % palette.length];
+
+  const filtered = groupData.members.filter(
+    (m) => m.name !== prevUser && m.name !== currentUser
+  );
+  filtered.push({ name: currentUser, color: keepColor });
+  groupData.members = filtered;
+
+  renderSidebar();
 });
 
 // JSON 匯出與匯入
