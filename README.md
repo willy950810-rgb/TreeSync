@@ -2,43 +2,61 @@
 
 TreeSync 讓小組以月曆或列表安排會議，在行程中記錄時間、地點、參與者與會議紀錄，並支援 JSON 備份與匯入。
 
-**目前進度（2026-12-20，`feature/backend-integration`）**
-前端已接入登入和行程 API。加入群組的按鈕仍需接上 POST /api/groups/:groupCode/join。
+## 專案狀態
 
+已完成前端、後端及 MongoDB Atlas 資料庫整合，
+並部署至 Render，支援跨帳號與跨裝置共享行程。
+
+- 正式網站：https://treesync.onrender.com
+- API 健康檢查：https://treesync.onrender.com/api/health
+- 部署平台：Render
+- 資料庫：MongoDB Atlas
+- 核心功能線上驗收日期：2026-12-21
 > 只使用測試資料。知道群組代碼的登入者可主動加入。舊資料缺少帳號關聯時請先確認擁有者，再另行遷移。
 
 ## 系統架構
 
-實線代表本分支已有的資料流，虛線代表待整合的前端功能。
+本專案使用 Node.js 與 Express 建立後端服務，
+前端透過 Fetch API 與後端交換 JSON 資料，
+並透過 Mongoose 操作 MongoDB Atlas。
+前後端共同部署於 Render。
 
 ```mermaid
 flowchart TB
-    subgraph Client["瀏覽器"]
-        UI["TreeSync 月曆、列表與登入表單"]
+    subgraph Client["使用者瀏覽器"]
+        UI["HTML / CSS / JavaScript"]
         Local[("localStorage")]
-        UI <-->|本機群組與行程| Local
+        UI -->|目前群組代碼| Local
     end
-    subgraph Server["Node.js 與 Express"]
-        Web["靜態檔案服務"]
-        Auth["帳號與登入 API"]
-        Memory[("程序記憶體")]
-        Guard["驗證 Bearer Token"]
-        Events["行程 API"]
+
+    subgraph Server["Render 雲端伺服器"]
+        Web["Node.js / Express"]
+        Auth["註冊與登入 API"]
+        Memory[("Session 記憶體")]
+        Guard["Token 身分驗證"]
         Groups["群組 API"]
+        Events["行程 CRUD API"]
+        Permission["群組成員權限驗證"]
         Models["Mongoose 資料模型"]
+
+        Web --> Auth
+        Web --> Guard
         Auth <-->|登入狀態| Memory
-        Auth -->|帳號| Models
-        Guard -->|查詢登入狀態| Memory
-        Guard -->|驗證通過| Events
+        Auth --> Models
+        Guard -->|驗證 Token| Memory
         Guard --> Groups
-        Events --> Models
+        Guard --> Events
         Groups --> Models
+        Events --> Permission
+        Permission --> Models
     end
-    Web -->|HTML、CSS、JavaScript| UI
-    UI -->|Fetch| Auth
-    UI -.->|行程操作| Guard
-    UI -->|群組操作| Guard
-    Models <-->|帳號、群組與行程| Atlas[("MongoDB Atlas")]
+
+    UI <-->|Fetch API / JSON| Web
+    Web -->|提供靜態網頁| UI
+    Models <-->|資料讀寫| Atlas[("MongoDB Atlas")]
+    Atlas --- User["User"]
+    Atlas --- Group["Group"]
+    Atlas --- Event["Event"]
 ```
 
 | 資料 | 儲存位置 | 重啟後端後 |
@@ -121,26 +139,100 @@ npm.cmd start
 
 ## 測試與驗收
 
-在 backend 執行 npm.cmd test。20 項測試使用模擬資料庫，不會寫入 Atlas。
+### 後端自動化測試
 
-另用 API 工具在測試資料庫驗證重啟後的資料保存：
+在 backend 資料夾執行：
 
-1. 註冊、登入並取得 Token。用 POST /api/groups 建立一個未使用過的測試群組代碼。
-2. 用 POST /api/groups/:groupId/events 新增上方範例，記下回傳的 id。用 GET 查詢同群組行程，確認該筆資料存在。
-3. 重新啟動後端，用原帳號登入取得新 Token，確認不必重新註冊。
-4. 查詢同一群組，比對行程 id、標題、日期與起訖時間。確認後只刪除自己建立的測試行程。
+npm.cmd test
 
-先前的重啟驗證只涵蓋行程。新版帳號與成員關聯需另行驗收。
+共 20 項自動化測試，全部通過。
+測試使用模擬資料庫，不會修改 MongoDB Atlas 中的實際資料。
 
-## Render 部署準備
+測試範圍包含：
 
-[render.yaml](render.yaml) 已設定單一 Web Service，尚未完成線上驗收。待帳號持久化、群組權限及前端串接測試通過，再將變更合併至 main。
+- API 健康檢查與錯誤處理
+- 使用者註冊、登入與登出
+- Token 身分驗證
+- 群組建立與成員權限驗證
+- 行程新增、查詢、修改及刪除
+- 非群組成員存取限制
+- 跨群組行程操作權限
 
-1. 在 Render 使用 Blueprint 連結此 GitHub 儲存庫，保留專案根目錄，讓 Express 能讀取 frontend 資料夾。
-2. 在 Render 填入 MONGODB_URI，並確認 Atlas 允許該服務的對外 IP。服務使用平台提供的 PORT。
-3. 建置時在 backend 執行 npm ci 和 npm test，啟動時執行 npm start。設定已關閉後續自動部署。
-4. 部署後檢查首頁、/api/health，並以兩個測試帳號驗證同群組共享及跨群組存取限制。
+### 實機功能驗收
+
+驗收日期：2026-12-21
+
+| 測試項目 | 測試結果 |
+|---|---|
+| Render 線上服務啟動 | 通過 |
+| API 健康檢查 | 通過 |
+| MongoDB 資料持久化 | 通過 |
+| 使用者註冊與登入 | 通過 |
+| 建立、加入及切換群組 | 通過 |
+| 行程新增、查詢、修改及刪除 | 通過 |
+| 非群組成員存取限制（本機 API 測試） | 通過 |
+| 跨帳號共享行程 | 通過 |
+| 電腦與手機跨裝置資料同步 | 通過 |
+
+### 跨裝置測試流程
+
+1. 使用者 A 在電腦建立共享群組及行程。
+2. 使用者 B 加入相同群組。
+3. 使用者 B 在手機登入並切換至該群組。
+4. 確認使用者 B 可以查看使用者 A 建立的行程。
+5. 使用者 B 修改及刪除測試行程。
+6. 使用者 A 重新取得群組資料，確認修改及刪除結果。
+## Render 雲端部署
+
+本專案已透過 Render Blueprint 部署，使用單一 Web Service
+同時提供前端網頁與後端 API，並連接 MongoDB Atlas。
+
+### 部署資訊
+
+| 項目 | 設定 |
+|---|---|
+| 部署平台 | Render |
+| 執行環境 | Node.js 24.21.0 |
+| 部署分支 | main |
+| 服務方案 | Free |
+| 資料庫 | MongoDB Atlas |
+| 健康檢查路徑 | /api/health |
+| 部署設定檔 | render.yaml |
+
+### 部署流程
+
+1. 將專案上傳至 GitHub。
+2. 使用 Render Blueprint 連接 GitHub 儲存庫。
+3. 讀取專案根目錄的 render.yaml。
+4. 設定 MONGODB_URI 環境變數。
+5. 執行 npm ci 安裝套件及 npm test 執行測試。
+6. 執行 npm start 啟動伺服器。
+7. 透過健康檢查及實機操作確認部署結果。
+
+### 正式網站
+
+- [TreeSync 共享行程表](https://treesync.onrender.com)
+- [API 健康檢查](https://treesync.onrender.com/api/health)
+
+### 注意事項
+
+- Render 免費方案閒置後可能進入休眠，首次請求需等待服務重新啟動。
+- 伺服器重新啟動後，使用者需要重新登入。
+- 帳號、群組與行程資料儲存於 MongoDB Atlas。
+- 程式碼自動部署已關閉，更新後需手動部署。
+- 資料庫連線字串透過環境變數管理，不應上傳至 GitHub。
 
 ## AI 使用紀錄
 
-使用 ChatGPT 與 Codex 協助比對前後端 API、整理重複路由、撰寫後端程式與測試、分析合併衝突及整理文件。驗證方式包括執行自動化測試、手動操作註冊登入與登出、透過本機 API 測試行程增刪改查，以及重啟後比對 MongoDB 行程資料。尚未完成的權限與線上部署測試列在上方。
+本專案開發期間使用 ChatGPT 與 Codex 協助以下工作：
+
+- 規劃系統架構與 API 設計。
+- 協助撰寫後端程式及自動化測試。
+- 確認前後端 API 資料格式。
+- 分析程式錯誤及 Git 合併衝突。
+- 協助設定 Render 雲端部署。
+- 整理 README 與 API 技術文件。
+
+團隊透過 GitHub Code Review、自動化測試、
+本機 API 測試及線上跨裝置實機操作，
+驗證程式功能與資料存取結果。
